@@ -22,11 +22,11 @@ public class Transaction extends ChildMessage {
     public static final int DEFAULT_SEGWIT_FLAG = 1;
     public static final int COINBASE_MATURITY_THRESHOLD = 100;
 
-    //Min feerate for defining dust, defined in sats/vByte
+    //Min feerate for defining dust, defined in gros/vByte
     //From: https://github.com/bitcoin/bitcoin/blob/0.19/src/policy/policy.h#L50
     public static final double DUST_RELAY_TX_FEE = 3d;
 
-    //Default min feerate, defined in sats/vByte
+    //Default min feerate, defined in gros/vByte
     public static final double DEFAULT_MIN_RELAY_FEE = 1d;
 
     public static final byte LEAF_VERSION_TAPSCRIPT = (byte)0xc0;

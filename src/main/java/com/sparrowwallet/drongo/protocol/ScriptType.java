@@ -1322,7 +1322,7 @@ public enum ScriptType {
         //Add length of spending input (with or without discount depending on script type)
         double inputVbytes = getInputVbytes();
 
-        //Return fee rate in sats/vByte multiplied by the calculated output and input vByte lengths
+        //Return fee rate in gros/vByte multiplied by the calculated output and input vByte lengths
         return (long)(feeRate * outputVbytes + longTermFeeRate * inputVbytes);
     }
 

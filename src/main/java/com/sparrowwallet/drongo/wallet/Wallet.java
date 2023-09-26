@@ -907,7 +907,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
         //Add length of spending input (with or without discount depending on script type)
         int inputVbytes = getInputVbytes();
 
-        //Return fee rate in sats/vbyte multiplied by the calculated output and input vByte lengths
+        //Return fee rate in gros/vbyte multiplied by the calculated output and input vByte lengths
         return (long)(feeRate * outputVbytes + longTermFeeRate * inputVbytes);
     }
 
@@ -996,7 +996,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
         long totalAvailableValue = availableTxos.keySet().stream().mapToLong(BlockTransactionHashIndex::getValue).sum();
 
         if(fee != null && feeRate != Transaction.DEFAULT_MIN_RELAY_FEE) {
-            throw new IllegalArgumentException("Use an input fee rate of 1 sat/vB when using a defined fee amount so UTXO selectors overestimate effective value");
+            throw new IllegalArgumentException("Use an input fee rate of 1 gro/vB when using a defined fee amount so UTXO selectors overestimate effective value");
         }
 
         long maxSpendableAmt = getMaxSpendable(payments.stream().map(Payment::getAddress).collect(Collectors.toList()), feeRate, availableTxos);
@@ -1004,7 +1004,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
             throw new InsufficientFundsException("Not enough combined value in all available UTXOs to send a transaction to the provided addresses at this fee rate");
         }
 
-        //When a user fee is set, we can calculate the fees to spend all UTXOs because we assume all UTXOs are spendable at a fee rate of 1 sat/vB
+        //When a user fee is set, we can calculate the fees to spend all UTXOs because we assume all UTXOs are spendable at a fee rate of 1 gro/vB
         //We can then add the user set fee less this amount as a "phantom payment amount" to the value required to find (which cannot include transaction fees)
         long valueRequiredAmt = totalPaymentAmount + (fee != null ? fee - (totalAvailableValue - maxSpendableAmt) : 0);
         if(maxSpendableAmt < valueRequiredAmt) {
@@ -1323,7 +1323,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
      * Determines the maximum total amount this wallet can send for the number and type of addresses at the given fee rate
      *
      * @param paymentAddresses the addresses to sent to (amounts are irrelevant)
-     * @param feeRate the fee rate in sats/vB
+     * @param feeRate the fee rate in gros/vB
      * @return the maximum spendable amount (can be negative if the fee is higher than the combined UTXO value)
      */
     public long getMaxSpendable(List<Address> paymentAddresses, double feeRate, Map<BlockTransactionHashIndex, WalletNode> availableTxos) {
