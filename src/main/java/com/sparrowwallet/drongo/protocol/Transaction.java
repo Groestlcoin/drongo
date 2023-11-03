@@ -8,10 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
+import java.util.*;
 
 import static com.sparrowwallet.drongo.Utils.uint32ToByteStreamLE;
 import static com.sparrowwallet.drongo.Utils.uint64ToByteStreamLE;
@@ -25,11 +22,11 @@ public class Transaction extends ChildMessage {
     public static final int DEFAULT_SEGWIT_FLAG = 1;
     public static final int COINBASE_MATURITY_THRESHOLD = 100;
 
-    //Min feerate for defining dust, defined in sats/vByte
+    //Min feerate for defining dust, defined in gros/vByte
     //From: https://github.com/bitcoin/bitcoin/blob/0.19/src/policy/policy.h#L50
     public static final double DUST_RELAY_TX_FEE = 3d;
 
-    //Default min feerate, defined in sats/vByte
+    //Default min feerate, defined in gros/vByte
     public static final double DEFAULT_MIN_RELAY_FEE = 1d;
 
     public static final byte LEAF_VERSION_TAPSCRIPT = (byte)0xc0;
@@ -634,6 +631,9 @@ public class Transaction extends ChildMessage {
         if(spentUtxos.size() != getInputs().size()) {
             throw new IllegalArgumentException("Provided spent UTXOs length does not equal the number of transaction inputs");
         }
+        if(spentUtxos.stream().anyMatch(Objects::isNull)) {
+            throw new IllegalArgumentException("Not all spent UTXOs are provided");
+        }
         if(inputIndex >= getInputs().size()) {
             throw new IllegalArgumentException("Input index is greater than the number of transaction inputs");
         }
@@ -685,7 +685,7 @@ public class Transaction extends ChildMessage {
 
             if(anyoneCanPay) {
                 getInputs().get(inputIndex).getOutpoint().bitcoinSerializeToStream(bos);
-                Utils.uint32ToByteStreamLE(spentUtxos.get(inputIndex).getValue(), bos);
+                Utils.int64ToByteStreamLE(spentUtxos.get(inputIndex).getValue(), bos);
                 byteArraySerialize(spentUtxos.get(inputIndex).getScriptBytes(), bos);
                 Utils.uint32ToByteStreamLE(getInputs().get(inputIndex).getSequenceNumber(), bos);
             } else {
