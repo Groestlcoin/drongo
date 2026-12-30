@@ -7,6 +7,7 @@ import java.io.OutputStream;
 
 public class TransactionInput extends ChildMessage {
     public static final long SEQUENCE_LOCKTIME_DISABLED = 4294967295L;
+    public static final long SEQUENCE_RBF_DISABLED = 4294967294L;
     public static final long SEQUENCE_RBF_ENABLED = 4294967293L;
     public static final long MAX_RELATIVE_TIMELOCK = 2147483647L;
     public static final long RELATIVE_TIMELOCK_VALUE_MASK = 0xFFFF;
@@ -50,10 +51,10 @@ public class TransactionInput extends ChildMessage {
     protected void parse() throws ProtocolException {
         outpoint = new TransactionOutPoint(payload, cursor, this);
         cursor += outpoint.getMessageSize();
-        int scriptLen = (int) readVarInt();
-        length = cursor - offset + scriptLen + 4;
+        long scriptLen = readVarInt();
         scriptBytes = readBytes(scriptLen);
         sequence = readUint32();
+        length = cursor - offset;
     }
 
     public byte[] getScriptBytes() {
@@ -67,7 +68,7 @@ public class TransactionInput extends ChildMessage {
                 scriptSig = new Script(scriptBytes, false);
                 try {
                     scriptSig.parse();
-                } catch (ProtocolException e) {
+                } catch(ProtocolException e) {
                     scriptSig = new Script(scriptSig.getChunks());
                 }
             } else {

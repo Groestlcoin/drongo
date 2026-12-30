@@ -31,8 +31,8 @@ public class BlockTransaction extends BlockTransactionHash implements Comparable
             for(TransactionInput txInput : transaction.getInputs()) {
                 spending.add(new HashIndex(txInput.getOutpoint().getHash(), txInput.getOutpoint().getIndex()));
             }
-            for(TransactionOutput txOutput : transaction.getOutputs()) {
-                funding.add(new HashIndex(hash, txOutput.getIndex()));
+            for(int i = 0; i < transaction.getOutputs().size(); i++) {
+                funding.add(new HashIndex(hash, i));
             }
         }
     }
@@ -74,7 +74,7 @@ public class BlockTransaction extends BlockTransactionHash implements Comparable
 
     public int compareBlockOrder(BlockTransaction blkTx) {
         if(getHeight() != blkTx.getHeight()) {
-            return getComparisonHeight() - blkTx.getComparisonHeight();
+            return compareHeight(blkTx);
         }
 
         if(!Collections.disjoint(spending, blkTx.funding)) {

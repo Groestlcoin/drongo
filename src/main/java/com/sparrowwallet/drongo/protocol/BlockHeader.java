@@ -1,8 +1,13 @@
 package com.sparrowwallet.drongo.protocol;
 
+import com.sparrowwallet.drongo.Network;
+import com.sparrowwallet.drongo.Utils;
+import com.sparrowwallet.drongo.crypto.Groestl;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.math.BigInteger;
 import java.util.Date;
 
 import static com.sparrowwallet.drongo.Utils.uint32ToByteStreamLE;
@@ -17,6 +22,10 @@ public class BlockHeader extends Message {
 
     public BlockHeader(byte[] rawheader) {
         super(rawheader, 0);
+    }
+
+    public BlockHeader(byte[] blockdata, int offset) {
+        super(blockdata, offset);
     }
 
     public BlockHeader(long version, Sha256Hash prevBlockHash, Sha256Hash merkleRoot, Sha256Hash witnessRoot, long time, long difficultyTarget, long nonce) {
@@ -73,12 +82,32 @@ public class BlockHeader extends Message {
         return nonce;
     }
 
+    public Sha256Hash getHash() {
+        return Sha256Hash.wrapReversed(Groestl.digest(bitcoinSerialize()));
+    }
+
+    public BigInteger getDifficultyTargetAsInteger() {
+        return Utils.decodeCompactBits(difficultyTarget);
+    }
+
+    /**
+     * Checks the header hash meets its own claimed difficulty target, and that the target does not exceed the network proof of work limit.
+     */
+    public boolean verifyProofOfWork() {
+        BigInteger target = getDifficultyTargetAsInteger();
+        if(target.signum() <= 0 || target.compareTo(Network.get().getProofOfWorkLimit()) > 0) {
+            return false;
+        }
+
+        return getHash().toBigInteger().compareTo(target) <= 0;
+    }
+
     public byte[] bitcoinSerialize() {
         try {
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             bitcoinSerializeToStream(outputStream);
             return outputStream.toByteArray();
-        } catch (IOException e) {
+        } catch(IOException e) {
             //can't happen
         }
 

@@ -5,15 +5,20 @@ import com.sparrowwallet.drongo.KeyPurpose;
 import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.crypto.ChildNumber;
 import com.sparrowwallet.drongo.crypto.ECKey;
+import com.sparrowwallet.drongo.policy.PolicyType;
+import com.sparrowwallet.drongo.protocol.HashIndex;
 import com.sparrowwallet.drongo.protocol.Script;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
 public class WalletNode extends Persistable implements Comparable<WalletNode> {
+    private static final List<String> OUTPUT_LABEL_SUFFIXES = List.of(" (received)", " (change)", " (sent)");
+
     private final String derivationPath;
     private String label;
     private Address address;
+    private byte[] silentPaymentTweak;
     private TreeSet<WalletNode> children = new TreeSet<>();
     private TreeSet<BlockTransactionHashIndex> transactionOutputs = new TreeSet<>();
 
@@ -98,12 +103,24 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
         return derivation;
     }
 
+    public boolean isPurposeNode() {
+        return getDerivation().size() == 1;
+    }
+
     public String getLabel() {
         return label;
     }
 
     public void setLabel(String label) {
         this.label = label;
+    }
+
+    public byte[] getSilentPaymentTweak() {
+        return silentPaymentTweak;
+    }
+
+    public void setSilentPaymentTweak(byte[] silentPaymentTweak) {
+        this.silentPaymentTweak = silentPaymentTweak;
     }
 
     public Long getValue() {
@@ -135,12 +152,25 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
     }
 
     public synchronized void updateTransactionOutputs(Wallet wallet, Set<BlockTransactionHashIndex> updatedOutputs) {
+        Map<HashIndex, String> oldLabels = new HashMap<>();
+        Map<HashIndex, Status> oldStatuses = new HashMap<>();
+        for(BlockTransactionHashIndex oldTxo : transactionOutputs) {
+            HashIndex outpoint = new HashIndex(oldTxo.getHash(), oldTxo.getIndex());
+            if(oldTxo.getLabel() != null) {
+                oldLabels.putIfAbsent(outpoint, oldTxo.getLabel());
+            }
+            if(oldTxo.getStatus() != null) {
+                oldStatuses.putIfAbsent(outpoint, oldTxo.getStatus());
+            }
+        }
+
         for(BlockTransactionHashIndex txo : updatedOutputs) {
-            if(!transactionOutputs.isEmpty()) {
-                Optional<String> optionalLabel = transactionOutputs.stream().filter(oldTxo -> oldTxo.getHash().equals(txo.getHash()) && oldTxo.getIndex() == txo.getIndex()).map(BlockTransactionHash::getLabel).filter(Objects::nonNull).findFirst();
-                optionalLabel.ifPresent(txo::setLabel);
-                Optional<Status> optionalStatus = transactionOutputs.stream().filter(oldTxo -> oldTxo.getHash().equals(txo.getHash()) && oldTxo.getIndex() == txo.getIndex()).map(BlockTransactionHashIndex::getStatus).filter(Objects::nonNull).findFirst();
-                optionalStatus.ifPresent(txo::setStatus);
+            HashIndex outpoint = new HashIndex(txo.getHash(), txo.getIndex());
+            if(oldLabels.containsKey(outpoint)) {
+                txo.setLabel(oldLabels.get(outpoint));
+            }
+            if(oldStatuses.containsKey(outpoint)) {
+                txo.setStatus(oldStatuses.get(outpoint));
             }
 
             if(!wallet.getDetachedLabels().isEmpty()) {
@@ -161,10 +191,39 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
                     }
                 }
             }
+
+            if(txo.isSpent() && txo.getStatus() == Status.FROZEN) {
+                txo.setStatus(null);
+            }
+        }
+
+        //An output missing from this update may return in a later one, and keeps its label and status for then
+        Set<HashIndex> updatedOutpoints = updatedOutputs.stream().map(txo -> new HashIndex(txo.getHash(), txo.getIndex())).collect(Collectors.toSet());
+        for(BlockTransactionHashIndex oldTxo : transactionOutputs) {
+            if(!updatedOutpoints.contains(new HashIndex(oldTxo.getHash(), oldTxo.getIndex()))) {
+                if(oldTxo.getLabel() != null && !oldTxo.getLabel().isEmpty() && !isLabelFromAddress(oldTxo.getLabel())) {
+                    wallet.getDetachedLabels().put(oldTxo.getHash().toString() + "<" + oldTxo.getIndex(), oldTxo.getLabel());
+                }
+
+                if(oldTxo.getStatus() != null) {
+                    wallet.getDetachedLabels().put(oldTxo.getHash().toString() + ":" + oldTxo.getIndex(), oldTxo.getStatus().toString());
+                }
+
+                if(oldTxo.isSpent() && oldTxo.getSpentBy().getLabel() != null && !oldTxo.getSpentBy().getLabel().isEmpty()) {
+                    wallet.getDetachedLabels().put(oldTxo.getSpentBy().getHash() + ">" + oldTxo.getSpentBy().getIndex(), oldTxo.getSpentBy().getLabel());
+                }
+            }
         }
 
         transactionOutputs.clear();
         transactionOutputs.addAll(updatedOutputs);
+    }
+
+    /**
+     * Whether the label is the one an output of this address takes from the label of the address. It is given to the output again whenever it returns to the history.
+     */
+    public boolean isLabelFromAddress(String outputLabel) {
+        return label != null && !label.isEmpty() && OUTPUT_LABEL_SUFFIXES.stream().anyMatch(suffix -> (label + suffix).equals(outputLabel));
     }
 
     public Set<BlockTransactionHashIndex> getUnspentTransactionOutputs() {
@@ -216,6 +275,10 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
     }
 
     public synchronized Set<WalletNode> fillToIndex(int index) {
+        if(wallet.getPolicyType() == PolicyType.SINGLE_SP) {
+            return Collections.emptySet();
+        }
+
         //Optimization to check if child nodes already monotonically increment to the desired index
         int indexCheck = 0;
         for(WalletNode childNode : getChildren()) {
@@ -239,6 +302,25 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
         }
 
         return newNodes;
+    }
+
+    public synchronized WalletNode addSilentPaymentChild(Wallet wallet, int index, byte[] tweak) {
+        if(children.stream().anyMatch(n -> n.getIndex() == index)) {
+            return null;
+        }
+
+        WalletNode node = new WalletNode(wallet, getKeyPurpose(), index);
+        node.setSilentPaymentTweak(tweak);
+        children.add(node);
+
+        if(wallet.isValid() && !wallet.getDetachedLabels().isEmpty()) {
+            String label = wallet.getDetachedLabels().remove(node.getAddress().toString());
+            if(label != null && (node.getLabel() == null || node.getLabel().isEmpty())) {
+                node.setLabel(label);
+            }
+        }
+
+        return node;
     }
 
     /**
@@ -309,9 +391,13 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        WalletNode node = (WalletNode) o;
+        if(this == o) {
+            return true;
+        }
+        if(o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        WalletNode node = (WalletNode)o;
         return Objects.equals(wallet, node.wallet) && derivationPath.equals(node.derivationPath);
     }
 
@@ -349,6 +435,7 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
         copy.setId(getId());
         copy.setLabel(label);
         copy.setAddress(address);
+        copy.setSilentPaymentTweak(silentPaymentTweak);
 
         for(WalletNode child : getChildren()) {
             copy.children.add(child.copy(walletCopy));
@@ -397,7 +484,7 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
         int keyPurpose = getKeyPurpose(input.get(0));
         int index = getIndex(input.get(0));
 
-        for (int cur = 0; cur < input.size(); cur++) {
+        for(int cur = 0; cur < input.size(); cur++) {
             if(getKeyPurpose(input.get(cur)) != keyPurpose || getIndex(input.get(cur)) != index) {
                 result.add(input.subList(prev, cur));
                 prev = cur;

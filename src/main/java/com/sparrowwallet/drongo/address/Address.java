@@ -59,22 +59,22 @@ public abstract class Address {
             return false;
         }
 
-        return Arrays.equals(data, address.data) && getVersion(Network.get()) == address.getVersion(Network.get());
+        return Arrays.equals(data, address.data) && getVersion(Network.get()) == address.getVersion(Network.get()) && getScriptType() == address.getScriptType();
     }
 
     public int hashCode() {
-        return Arrays.hashCode(data) + getVersion(Network.get());
+        return Arrays.hashCode(data) + getVersion(Network.get()) + getScriptType().hashCode();
     }
 
     public static Address fromString(String address) throws InvalidAddressException {
         try {
             return fromString(Network.get(), address);
         } catch(InvalidAddressException e) {
-            for(Network network : Network.values()) {
+            for(Network network : Network.canonicalValues()) {
                 try {
                     fromString(network, address);
-                    if(network != Network.get()) {
-                        throw new InvalidAddressException("Provided " + network.getName() + " address invalid on configured " + Network.get().getName() + " network: " + address + ". Use a " + network.getName() + " configuration to use this address.");
+                    if(network != Network.getCanonical()) {
+                        throw new InvalidAddressException("Provided " + network.getName() + " address invalid on configured " + Network.getCanonical().getName() + " network: " + address + ". Use a " + network.getName() + " configuration to use this address.");
                     }
                 } catch(InvalidAddressException i) {
                     //ignore
@@ -102,7 +102,7 @@ public abstract class Address {
                             return new P2SHAddress(hash);
                         }
                     }
-                } catch (Exception e) {
+                } catch(Exception e) {
                     nested = e;
                 }
             }
@@ -134,10 +134,12 @@ public abstract class Address {
                             byte[] witnessProgram = Bech32.convertBits(convertedProgram, 0, convertedProgram.length, 5, 8, false);
                             if(witnessProgram.length == 32) {
                                 return new P2TRAddress(witnessProgram);
+                            } else if(Arrays.equals(witnessProgram, ScriptType.ANCHOR_WITNESS_PROGRAM)) {
+                                return new P2AAddress(witnessProgram);
                             }
                         }
                     }
-                } catch (Exception e) {
+                } catch(Exception e) {
                     nested = e;
                 }
             }

@@ -60,7 +60,7 @@ public class ExtendedKey {
     public byte[] getExtendedKeyBytes(Header extendedKeyHeader) {
         ByteBuffer buffer = ByteBuffer.allocate(78);
         buffer.putInt(extendedKeyHeader.header);
-        buffer.put((byte) key.getDepth());
+        buffer.put((byte)key.getDepth());
         buffer.put(parentFingerprint);
         buffer.putInt(keyChildNumber.i());
         buffer.put(key.getChainCode());
@@ -75,12 +75,16 @@ public class ExtendedKey {
     }
 
     public static ExtendedKey fromDescriptor(String descriptor) {
+        return fromDescriptor(descriptor, false);
+    }
+
+    public static ExtendedKey fromDescriptor(String descriptor, boolean ignoreNetwork) {
         byte[] serializedKey = Base58.decodeChecked(descriptor);
         ByteBuffer buffer = ByteBuffer.wrap(serializedKey);
         int headerInt = buffer.getInt();
-        Header header = Header.getHeader(headerInt);
+        Header header = Header.getHeader(headerInt, ignoreNetwork);
         if(header == null) {
-            throw new IllegalArgumentException("Unknown header bytes for extended key on " + Network.get().getName() + ": " + DeterministicKey.toBase58(serializedKey).substring(0, 4));
+            throw new IllegalArgumentException("Unknown header bytes for extended key on " + Network.getCanonical().getName() + ": " + DeterministicKey.toBase58(serializedKey).substring(0, 4));
         }
 
         int depth = buffer.get() & 0xFF; // convert signed byte to positive int since depth cannot be negative
@@ -93,7 +97,7 @@ public class ExtendedKey {
         if(depth == 0 && !header.isPrivateKey()) {
             //Poorly formatted public extended key, add first child path element
             childNumber = new ChildNumber(0, false);
-        } else if ((i & ChildNumber.HARDENED_BIT) != 0) {
+        } else if((i & ChildNumber.HARDENED_BIT) != 0) {
             childNumber = new ChildNumber(i ^ ChildNumber.HARDENED_BIT, true); //already hardened
         } else {
             childNumber = new ChildNumber(i, false);
@@ -120,7 +124,7 @@ public class ExtendedKey {
     public static boolean isValid(String extPubKey) {
         try {
             ExtendedKey.fromDescriptor(extPubKey);
-        } catch (Exception e) {
+        } catch(Exception e) {
             return false;
         }
 
@@ -132,11 +136,19 @@ public class ExtendedKey {
         return new ExtendedKey(key, Arrays.copyOf(parentFingerprint, parentFingerprint.length), keyChildNumber);
     }
 
+    public boolean hasSameKey(ExtendedKey other) {
+        return other != null && Arrays.equals(key.getPubKey(), other.key.getPubKey()) && Arrays.equals(key.getChainCode(), other.key.getChainCode());
+    }
+
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        ExtendedKey that = (ExtendedKey) o;
+        if(this == o) {
+            return true;
+        }
+        if(o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        ExtendedKey that = (ExtendedKey)o;
         return that.toString().equals(this.toString());
     }
 
@@ -206,7 +218,9 @@ public class ExtendedKey {
         }
 
         public static List<Header> getHeaders(Network network) {
-            return Arrays.stream(Header.values()).filter(header -> header.getNetwork() == network || (header.getNetwork() == Network.TESTNET && network == Network.REGTEST) || (header.getNetwork() == Network.TESTNET && network == Network.SIGNET)).collect(Collectors.toList());
+            return Arrays.stream(Header.values())
+                    .filter(header -> header.getNetwork() == network || (header.getNetwork() == Network.TESTNET && network == Network.REGTEST) || (header.getNetwork() == Network.TESTNET && network == Network.SIGNET) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET4) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET5))
+                    .collect(Collectors.toList());
         }
 
         public static Header fromExtendedKey(String xkey) {
@@ -219,12 +233,12 @@ public class ExtendedKey {
             for(Network network : getOtherNetworks(Network.get())) {
                 for(Header otherNetworkKeyHeader : getHeaders(network)) {
                     if(xkey.startsWith(otherNetworkKeyHeader.name)) {
-                        throw new IllegalArgumentException("Provided " + otherNetworkKeyHeader.name + " extended key invalid on configured " + Network.get().getName() + " network. Use a " + network.getName() + " configuration to use this extended key.");
+                        throw new IllegalArgumentException("Provided " + otherNetworkKeyHeader.name + " extended key invalid on configured " + Network.getCanonical().getName() + " network. Use a " + network.getName() + " configuration to use this extended key.");
                     }
                 }
             }
 
-            throw new IllegalArgumentException("Unrecognised extended key header for " + Network.get().getName() + ": " + xkey);
+            throw new IllegalArgumentException("Unrecognised extended key header for " + Network.getCanonical().getName());
         }
 
         public static Header fromScriptType(ScriptType scriptType, boolean privateKey) {
@@ -234,10 +248,10 @@ public class ExtendedKey {
                 }
             }
 
-            return Network.get().getXpubHeader();
+            return privateKey ? Network.get().getXprvHeader() : Network.get().getXpubHeader();
         }
 
-        private static Header getHeader(int header) {
+        private static Header getHeader(int header, boolean ignoreNetwork) {
             for(Header extendedKeyHeader : getHeaders(Network.get())) {
                 if(header == extendedKeyHeader.header) {
                     return extendedKeyHeader;
@@ -247,7 +261,10 @@ public class ExtendedKey {
             for(Network otherNetwork : getOtherNetworks(Network.get())) {
                 for(Header otherNetworkKeyHeader : getHeaders(otherNetwork)) {
                     if(header == otherNetworkKeyHeader.header) {
-                        throw new IllegalArgumentException("Provided " + otherNetworkKeyHeader.name + " extended key invalid on configured " + Network.get().getName() + " network. Use a " + otherNetwork.getName() + " configuration to use this extended key.");
+                        if(ignoreNetwork) {
+                            return otherNetworkKeyHeader;
+                        }
+                        throw new IllegalArgumentException("Provided " + otherNetworkKeyHeader.name + " extended key invalid on configured " + Network.getCanonical().getName() + " network. Use a " + otherNetwork.getName() + " configuration to use this extended key.");
                     }
                 }
             }
@@ -256,7 +273,7 @@ public class ExtendedKey {
         }
 
         private static List<Network> getOtherNetworks(Network providedNetwork) {
-            return Arrays.stream(Network.values()).filter(network -> network != providedNetwork).collect(Collectors.toList());
+            return Arrays.stream(Network.canonicalValues()).filter(network -> network != providedNetwork).collect(Collectors.toList());
         }
     }
 }

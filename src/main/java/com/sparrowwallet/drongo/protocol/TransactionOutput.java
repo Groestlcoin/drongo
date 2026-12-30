@@ -32,9 +32,9 @@ public class TransactionOutput extends ChildMessage {
 
     protected void parse() throws ProtocolException {
         value = readInt64();
-        int scriptLen = (int) readVarInt();
-        length = cursor - offset + scriptLen;
+        long scriptLen = readVarInt();
         scriptBytes = readBytes(scriptLen);
+        length = cursor - offset;
     }
 
     public byte[] bitcoinSerialize() {
@@ -42,7 +42,7 @@ public class TransactionOutput extends ChildMessage {
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             bitcoinSerializeToStream(outputStream);
             return outputStream.toByteArray();
-        } catch (IOException e) {
+        } catch(IOException e) {
             //can't happen
         }
 
@@ -58,6 +58,20 @@ public class TransactionOutput extends ChildMessage {
 
     public byte[] getScriptBytes() {
         return scriptBytes;
+    }
+
+    public void setScriptBytes(byte[] scriptBytes) {
+        super.payload = null;
+        this.script = null;
+        int oldLength = length;
+        this.scriptBytes = scriptBytes;
+        // 8 = value
+        int newLength = 8 + (scriptBytes == null ? 1 : VarInt.sizeOf(scriptBytes.length) + scriptBytes.length);
+        adjustLength(newLength - oldLength);
+    }
+
+    public void clearScriptBytes() {
+        setScriptBytes(new byte[0]);
     }
 
     public Script getScript() {

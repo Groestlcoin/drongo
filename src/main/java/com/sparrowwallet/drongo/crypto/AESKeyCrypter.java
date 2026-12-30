@@ -26,10 +26,10 @@ public class AESKeyCrypter implements KeyCrypter {
     /**
      * Decrypt bytes previously encrypted with this class.
      *
-     * @param dataToDecrypt    The data to decrypt
-     * @param aesKey           The AES key to use for decryption
-     * @return                 The decrypted bytes
-     * @throws                 KeyCrypterException if bytes could not be decrypted
+     * @param dataToDecrypt The data to decrypt
+     * @param aesKey        The AES key to use for decryption
+     * @return The decrypted bytes
+     * @throws KeyCrypterException if bytes could not be decrypted
      */
     @Override
     public byte[] decrypt(EncryptedData dataToDecrypt, Key aesKey) throws KeyCrypterException {
@@ -41,7 +41,7 @@ public class AESKeyCrypter implements KeyCrypter {
             ParametersWithIV keyWithIv = new ParametersWithIV(new KeyParameter(aesKey.getKeyBytes()), dataToDecrypt.getInitialisationVector());
 
             // Decrypt the message.
-            BufferedBlockCipher cipher = new PaddedBufferedBlockCipher(new CBCBlockCipher(new AESEngine()));
+            BufferedBlockCipher cipher = new PaddedBufferedBlockCipher(CBCBlockCipher.newInstance(AESEngine.newInstance()));
             cipher.init(false, keyWithIv);
 
             byte[] cipherBytes = dataToDecrypt.getEncryptedBytes();
@@ -52,9 +52,9 @@ public class AESKeyCrypter implements KeyCrypter {
             byte[] decrypted = Arrays.copyOf(decryptedBytes, length1 + length2);
             Arrays.fill(decryptedBytes, (byte)0);
             return decrypted;
-        } catch (InvalidCipherTextException e) {
+        } catch(InvalidCipherTextException e) {
             throw new KeyCrypterException.InvalidCipherText("Could not decrypt bytes", e);
-        } catch (RuntimeException e) {
+        } catch(RuntimeException e) {
             throw new KeyCrypterException("Could not decrypt bytes", e);
         }
     }
@@ -79,14 +79,14 @@ public class AESKeyCrypter implements KeyCrypter {
             ParametersWithIV keyWithIv = new ParametersWithIV(new KeyParameter(aesKey.getKeyBytes()), iv);
 
             // Encrypt using AES.
-            BufferedBlockCipher cipher = new PaddedBufferedBlockCipher(new CBCBlockCipher(new AESEngine()));
+            BufferedBlockCipher cipher = new PaddedBufferedBlockCipher(CBCBlockCipher.newInstance(AESEngine.newInstance()));
             cipher.init(true, keyWithIv);
             byte[] encryptedBytes = new byte[cipher.getOutputSize(plainBytes.length)];
             final int length1 = cipher.processBytes(plainBytes, 0, plainBytes.length, encryptedBytes, 0);
             final int length2 = cipher.doFinal(encryptedBytes, length1);
 
             return new EncryptedData(iv, Arrays.copyOf(encryptedBytes, length1 + length2), aesKey.getSalt(), aesKey.getDeriver(), getCrypterType());
-        } catch (Exception e) {
+        } catch(Exception e) {
             throw new KeyCrypterException("Could not encrypt bytes.", e);
         }
     }

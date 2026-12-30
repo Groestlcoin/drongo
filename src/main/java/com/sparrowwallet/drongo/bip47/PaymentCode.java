@@ -4,7 +4,9 @@ import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.crypto.ChildNumber;
 import com.sparrowwallet.drongo.crypto.DeterministicKey;
 import com.sparrowwallet.drongo.crypto.ECKey;
+import com.sparrowwallet.drongo.crypto.Groestl;
 import com.sparrowwallet.drongo.crypto.HDKeyDerivation;
+import com.sparrowwallet.drongo.policy.PolicyType;
 import com.sparrowwallet.drongo.protocol.*;
 import com.sparrowwallet.drongo.wallet.Keystore;
 import org.slf4j.Logger;
@@ -19,6 +21,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static com.sparrowwallet.drongo.Utils.xor;
 
@@ -82,7 +85,7 @@ public class PaymentCode {
     }
 
     public Address getNotificationAddress() {
-        return ScriptType.P2PKH.getAddress(getNotificationKey());
+        return ScriptType.P2PKH.getAddress(PolicyType.SINGLE_HD, getNotificationKey());
     }
 
     public ECKey getKey(int index) {
@@ -155,6 +158,41 @@ public class PaymentCode {
         return null;
     }
 
+    /**
+     * Determines whether the designated input and public key of a notification transaction are those its txid commits to. A txid covers the scriptSig of
+     * an input but not its witness, so a public key found in a witness must be the one the output spent by that input pays to. An input without a public
+     * key is passed over for the next only where the output it spends takes no witness, since a witness may be missing the public key it was signed with.
+     *
+     * @param transaction The notification transaction
+     * @param inputTransactions Returns the transaction with the given txid, or null where it is not known
+     * @return true if the designated public key is committed to, false if it is not or a spent output needed to determine this is not known
+     */
+    public static boolean isDesignatedPubKeyCommitted(Transaction transaction, Function<Sha256Hash, Transaction> inputTransactions) {
+        for(TransactionInput txInput : transaction.getInputs()) {
+            if(txInput.getScriptSig().getChunks().stream().anyMatch(ScriptChunk::isPubKey)) {
+                return true;
+            }
+
+            Transaction inputTransaction = inputTransactions.apply(txInput.getOutpoint().getHash());
+            if(inputTransaction == null || txInput.getOutpoint().getIndex() >= inputTransaction.getOutputs().size()) {
+                return false;
+            }
+
+            Script spentScript = inputTransaction.getOutputs().get((int)txInput.getOutpoint().getIndex()).getScript();
+            ECKey pubKey = txInput.hasWitness() ? getDesignatedPubKey(txInput) : null;
+            if(pubKey != null) {
+                return spentScript.equals(ScriptType.P2WPKH.getOutputScript(PolicyType.SINGLE_HD, pubKey))
+                        || spentScript.equals(ScriptType.P2SH_P2WPKH.getOutputScript(PolicyType.SINGLE_HD, pubKey));
+            }
+
+            if(!ScriptType.P2PK.isScriptType(spentScript) && !ScriptType.MULTISIG.isScriptType(spentScript)) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     public static byte[] getOpReturnData(Transaction transaction) {
         for(TransactionOutput txOutput : transaction.getOutputs()) {
             List<ScriptChunk> scriptChunks = getOpReturnChunks(txOutput);
@@ -176,10 +214,10 @@ public class PaymentCode {
         if(scriptChunks.get(0).getOpcode() != ScriptOpCodes.OP_RETURN) {
             return null;
         }
-        if(scriptChunks.get(1).getData() != null && scriptChunks.get(1).getData().length != 80) {
+        byte[] data = scriptChunks.get(1).getData();
+        if(data == null || data.length != PAYLOAD_LEN) {
             return null;
         }
-        byte[] data = scriptChunks.get(1).getData();
         if(data[0] != 0x01 || (data[2] != 0x02 && data[2] != 0x03)) {
             return null;
         }
@@ -223,8 +261,18 @@ public class PaymentCode {
     }
 
     private Map<byte[], byte[]> parse() throws InvalidPaymentCodeException {
-        byte[] pcBytes = Base58.decodeChecked(strPaymentCode);
+        if(strPaymentCode == null) {
+            throw new InvalidPaymentCodeException("Payment code is null");
+        }
 
+        try {
+            return parse(Base58.decodeChecked(strPaymentCode));
+        } catch(ProtocolException | BufferUnderflowException e) {
+            throw new InvalidPaymentCodeException("Invalid payment code", e);
+        }
+    }
+
+    private Map<byte[], byte[]> parse(byte[] pcBytes) throws InvalidPaymentCodeException {
         ByteBuffer bb = ByteBuffer.wrap(pcBytes);
         if(bb.get() != 0x47) {
             throw new InvalidPaymentCodeException("Invalid payment code version");
@@ -257,15 +305,15 @@ public class PaymentCode {
         byte[] payment_code = new byte[PAYLOAD_LEN + 1];
 
         for(int i = 0; i < payload.length; i++) {
-            payload[i] = (byte) 0x00;
+            payload[i] = (byte)0x00;
         }
 
         // byte 0: type.
-        payload[0] = (byte) type;
+        payload[0] = (byte)type;
         // byte 1: features bit field. All bits must be zero except where specified elsewhere in this specification
         //      bit 0: Bitmessage notification
         //      bits 1-7: reserved
-        payload[1] = (byte) 0x00;
+        payload[1] = (byte)0x00;
 
         // replace sign & x code (33 bytes)
         System.arraycopy(pubkey, 0, payload, PUBLIC_KEY_Y_OFFSET, pubkey.length);
@@ -273,7 +321,7 @@ public class PaymentCode {
         System.arraycopy(chain, 0, payload, CHAIN_OFFSET, chain.length);
 
         // add version byte
-        payment_code[0] = (byte) 0x47;
+        payment_code[0] = (byte)0x47;
         System.arraycopy(payload, 0, payment_code, 1, payload.length);
 
         // append checksum
@@ -286,7 +334,7 @@ public class PaymentCode {
         payload[SAMOURAI_FEATURE_BYTE] = setBit(payload[SAMOURAI_FEATURE_BYTE], SAMOURAI_SEGWIT_BIT);
         byte[] payment_code = new byte[PAYLOAD_LEN + 1];
         // add version byte
-        payment_code[0] = (byte) 0x47;
+        payment_code[0] = (byte)0x47;
         System.arraycopy(payload, 0, payment_code, 1, payload.length);
 
         // append checksum
@@ -294,7 +342,7 @@ public class PaymentCode {
     }
 
     private String base58EncodeChecked(byte[] buf) {
-        byte[] checksum = Arrays.copyOfRange(Sha256Hash.hashTwice(buf), 0, 4);
+        byte[] checksum = Arrays.copyOfRange(Groestl.digest(buf), 0, 4);
         byte[] bufChecked = new byte[buf.length + checksum.length];
         System.arraycopy(buf, 0, bufChecked, 0, buf.length);
         System.arraycopy(checksum, 0, bufChecked, bufChecked.length - 4, checksum.length);
@@ -308,7 +356,7 @@ public class PaymentCode {
     }
 
     private byte setBit(byte b, int pos) {
-        return (byte) (b | (1 << pos));
+        return (byte)(b | (1 << pos));
     }
 
     private DeterministicKey createMasterPubKeyFromBytes() {
@@ -368,7 +416,7 @@ public class PaymentCode {
             return false;
         }
 
-        PaymentCode that = (PaymentCode) o;
+        PaymentCode that = (PaymentCode)o;
         return strPaymentCode.equals(that.strPaymentCode);
     }
 
